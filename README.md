@@ -7,7 +7,7 @@ Algoritmos en **Google Earth Engine (GEE)** para el monitoreo de incendios fores
 | # | Carpeta | Qué hace | Ámbito |
 |---|---------|----------|--------|
 | 01 | [`gee/01_cicatrices_fuego_guatemala`](gee/01_cicatrices_fuego_guatemala) | Clasificación de cicatrices / no cicatrices de fuego con imágenes ópticas y de radar | Guatemala |
-| 02 | [`gee/02_app_severidad_incendios`](gee/02_app_severidad_incendios) | App para mapear la severidad de incendios con dos metodologías seleccionables | Guatemala |
+| 02 | [`gee/02_app_severidad_incendios`](gee/02_app_severidad_incendios) | App para mapear la severidad de incendios con la metodología RBRc de la UJED (México) | Guatemala |
 | 03 | [`gee/03_cicatrices_fuego_el_salvador`](gee/03_cicatrices_fuego_el_salvador) | Adaptación de la metodología de cicatrices con selector de departamento (buffer de 1 km) | El Salvador |
 
 ## Descripción de los scripts
@@ -19,11 +19,12 @@ Algoritmos en **Google Earth Engine (GEE)** para el monitoreo de incendios fores
 - **Muestras de entrenamiento:** colecciones `cicatriz` y `nocicatriz`, incluidas al inicio del script.
 
 ### 02 · App de severidad de incendios forestales
-- **Metodología 1 (UJED):** RBR con corrección fenológica (percentil 25).
-- **Metodología 2 (FAO / UN-SPIDER):** dNBR clasificado en 5 niveles.
+- **Metodología:** RBRc (*Relative Burn Ratio* con corrección fenológica relativa), desarrollada por la Universidad Juárez del Estado de Durango (UJED), México: compuestos Sentinel-2 de percentil 25 y umbrales de severidad calibrados en campo (Silva-Cardoza et al., 2022).
+- **Niveles de severidad:** bajo, moderado, alto y extremo, con umbrales para vegetación templada/semiárida y para vegetación tropical.
 - **Área de interés:** dibujada por la persona usuaria o seleccionada entre las regiones REDD+ (propuesta subnacional 2021).
-- **Sensores:** Sentinel-2, Landsat 8, Landsat 9 y Landsat 8+9 combinados.
-- **Descargas:** enlaces directos, vectorización a SHP y enlace de teselas XYZ para QGIS / ArcGIS.
+- **Sensor:** Sentinel-2 SR armonizado.
+- **Descargas:** enlace directo GeoTIFF e imagen PNG de la severidad con su leyenda (funcionan también en una App publicada de GEE).
+- **Créditos en la app:** el panel muestra a los autores de la metodología, cómo citarla y la adaptación del INAB.
 
 ### 03 · Cicatrices de fuego — El Salvador (V3)
 - Adaptación del script 01 para El Salvador, con **selector de departamento** y un buffer de 1 km.
@@ -46,3 +47,9 @@ Scripts adaptados por el departamento de Sistemas de Información Geográfica de
 Consejo Nacional de Áreas Protegidas (CONAP): Marlin George.
 Apoyo especial: Emil Cherrington y Betsy Hernández (SERVIR – NASA).
 Con la colaboración del GIMBUT (INAB, CONAP, MARN, MAGA, UVG, URL, USAC).
+
+**Metodología de severidad (script 02):** desarrollada por la Universidad Juárez del Estado de Durango (UJED), México, por Dr. Daniel J. Vega-Nieva, Dr. Jaime Briseño, M.C. Carlos I. Briones-Herrera y M.G. Adrián I. Silva-Cardoza, como adaptación del trabajo de Parks et al. (2018). La adaptación como aplicación para Guatemala es del INAB. Para citar la metodología:
+
+- Briones-Herrera, C.I.; Silva-Cardoza, A.I.; Vega-Nieva, D.J.; Briseño-Reyes, J. 2023. *Manual de usuario de las herramientas de mapeo de área quemada y severidad de incendios forestales a partir de imágenes Sentinel*. Universidad Juárez del Estado de Durango. Versión 2.0.
+- Silva-Cardoza, A.I.; Vega-Nieva, D.J.; Briseño-Reyes, J.; Briones-Herrera, C.I.; López-Serrano, P.M.; Corral-Rivas, J.J.; Parks, S.A.; Holsinger, L.M. 2022. Evaluating a New Relative Phenological Correction and the Effect of Sentinel-Based Earth Engine Compositing Approaches to Map Fire Severity and Burned Area. *Remote Sensing*, 14(13), 3122. https://doi.org/10.3390/rs14133122
+- Parks, S.A.; Holsinger, L.M.; Voss, M.A.; Loehman, R.A.; Robinson, N.P. 2018. Mean Composite Fire Severity Metrics Computed with Google Earth Engine Offer Improved Accuracy and Expanded Mapping Potential. *Remote Sensing*, 10(6), 879. https://doi.org/10.3390/rs10060879
