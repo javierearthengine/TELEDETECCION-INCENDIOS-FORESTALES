@@ -1,21 +1,41 @@
-// =====================================================================
-// IMPORTS (generados desde el Code Editor de GEE)
-// AOI: geometria que la persona usuaria dibuja en el mapa
-// =====================================================================
-var AOI = /* color: #ff3b30 */ee.Geometry.MultiPoint();
-
 /**** =========================================================================
- *  APP: MAPEO DE SEVERIDAD DE INCENDIOS FORESTALES - GUATEMALA   (SIGPRO)
+ *  APP: MAPEO DE SEVERIDAD DE INCENDIOS FORESTALES - GUATEMALA
+ *  Metodología UJED: RBRc (Relative Burn Ratio con corrección fenológica
+ *  relativa), compuestos Sentinel-2 percentil 25 y umbrales de severidad
+ *  calibrados en campo.
  *  -------------------------------------------------------------------------
- *  Metodología 1 (UJED): RBRc con corrección fenológica (percentil 25).
- *  Metodología 2 (FAO / UN-SPIDER): dNBR clasificado en 5 niveles.
+ *  AUTORES DE LA METODOLOGÍA Y DEL CÓDIGO ORIGINAL
+ *  Universidad Juárez del Estado de Durango (UJED), México:
+ *  Dr. Daniel J. Vega-Nieva, Dr. Jaime Briseño, M.C. Carlos I. Briones-Herrera,
+ *  M.G. Adrián I. Silva-Cardoza.
+ *  El código es una adaptación del desarrollado por Parks et al. (2018).
+ *
+ *  Para citar el código:
+ *   Briones-Herrera, C.I.; Silva-Cardoza, A.I.; Vega-Nieva, D.J.; Briseño-Reyes,
+ *   J. 2023. Manual de usuario de las herramientas de mapeo de área quemada y
+ *   severidad de incendios forestales a partir de imágenes Sentinel.
+ *   Universidad Juárez del Estado de Durango. Versión 2.0. Marzo 2023.
+ *  Para citar la fuente de los umbrales de severidad y área quemada:
+ *   Silva-Cardoza, A.I.; Vega-Nieva, D.J.; Briseño-Reyes, J.; Briones-Herrera,
+ *   C.I.; López-Serrano, P.M.; Corral-Rivas, J.J.; Parks, S.A.; Holsinger, L.M.
+ *   2022. Evaluating a New Relative Phenological Correction and the Effect of
+ *   Sentinel-Based Earth Engine Compositing Approaches to Map Fire Severity
+ *   and Burned Area. Remote Sens. 14, 3122. https://doi.org/10.3390/rs14133122
+ *   Vega et al. 2023. Validación en campo de las herramientas para el mapeo de
+ *   área quemada y severidad de incendios forestales a partir de imágenes
+ *   Sentinel. Informe Técnico Proyecto CONAFOR/CONACYT-2018-C02-B-S-131553.
+ *  Parks, S.A.; Holsinger, L.M.; Voss, M.A.; Loehman, R.A.; Robinson, N.P. 2018.
+ *   Mean Composite Fire Severity Metrics Computed with Google Earth Engine Offer
+ *   Improved Accuracy and Expanded Mapping Potential. Remote Sens. 10, 879.
+ *   https://doi.org/10.3390/rs10060879
+ *  AGRADECIMIENTO: al personal de CONAFOR. Financiamiento: Proyecto
+ *   CONAFOR/CONACYT-2018-C02-B-S-131553 "Reforzamiento al Sistema Nacional de
+ *   Predicción de Peligro de Incendios Forestales de México para el pronóstico
+ *   de conglomerados y área quemada".
  *  -------------------------------------------------------------------------
- *  NOVEDADES v2:
- *   - Área de interés: dibujada por el usuario O seleccionada entre las
- *     regiones REDD+ (propuesta subnacional 2021).
- *   - FAO: Sentinel-2, Landsat 8, Landsat 9 y Landsat 8+9 combinados.
- *   - Descargas que funcionan en una App publicada (enlaces directos,
- *     vectorización a SHP y enlace de teselas XYZ para QGIS/ArcGIS).
+ *  ADAPTACIÓN COMO APLICACIÓN PARA GUATEMALA: Instituto Nacional de Bosques (INAB).
+ *  APP: área de interés dibujada o región REDD+; descargas por enlace directo
+ *  (GeoTIFF) e imagen PNG de la severidad con su leyenda.
  * ========================================================================= ****/
 
 //==========================================================================
@@ -25,20 +45,17 @@ var ASSET_REDD = 'users/inabsigguatemala/InformacionBase/Propuesta_subnac_un2021
 var REGIONES = ee.FeatureCollection(ASSET_REDD);
 
 var VIS_S2 = {bands: ['B4', 'B3', 'B2'], min: 0, max: 0.30, gamma: 1.4};
-var VIS_L  = {bands: ['SR_B4', 'SR_B3', 'SR_B2'], min: 0, max: 0.30, gamma: 1.4};
 
 var PALETA_UJED  = ['fffc0d', 'ffaa03', 'd7191c', '060006'];
 var NOMBRES_UJED = ['Bajo', 'Moderado', 'Alto', 'Extremo'];
 var VIS_UJED     = {min: 2, max: 5, palette: PALETA_UJED};
 
-var PALETA_FAO  = ['0ae042', 'fff70b', 'ffaf38', 'ff641b', 'FF0000'];
-var NOMBRES_FAO = ['No quemado', 'Baja severidad', 'Moderada-baja severidad',
-                   'Moderada-alta severidad', 'Alta severidad'];
-var VIS_FAO     = {min: 1, max: 5, palette: PALETA_FAO};
-var VIS_GRIS    = {min: -500, max: 1300, palette: ['white', 'black']};
+
+// Leyendas usadas en la imagen PNG
+var LEYENDA_UJED = {titulo: 'Niveles de severidad (UJED)', paleta: PALETA_UJED,
+                    nombres: NOMBRES_UJED, nota: 'Muy bajo / no quemado'};
 
 var BANDAS_S2 = ['B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7', 'B8', 'B8A', 'B9', 'B11', 'B12'];
-var BANDAS_L  = ['SR_B2', 'SR_B3', 'SR_B4', 'SR_B5', 'SR_B6', 'SR_B7'];
 
 var RESULTADOS = {};          // salidas de la última corrida
 var AOI_REGION = null;        // geometría de la región REDD+ seleccionada
@@ -54,8 +71,11 @@ ui.root.insert(0, panel);
 
 panel.add(ui.Label('Mapeo de severidad de incendios', {
   fontWeight: 'bold', fontSize: '19px', color: '#1a3c2f', margin: '4px 0 0 0'}));
-panel.add(ui.Label('Guatemala · Sentinel-2 / Landsat 8-9', {
+panel.add(ui.Label('Guatemala · Sentinel-2 · Metodología UJED (RBRc)', {
   fontSize: '12px', color: '#666', margin: '2px 0 10px 0'}));
+panel.add(ui.Label('Metodología desarrollada por la Universidad Juárez del Estado de Durango ' +
+  '(UJED), México. Ver créditos al final del panel.',
+  {fontSize: '11px', color: '#1a3c2f', margin: '0 0 8px 0'}));
 
 function separador(texto) {
   return ui.Panel([
@@ -75,25 +95,47 @@ var panelDescarga   = ui.Panel();
 
 panel.add(separador('1. Área de interés'));
 panel.add(panelAOI);
-panel.add(separador('2. Metodología'));
 
-var selMetodologia = ui.Select({
-  items: [
-    {label: 'Metodología 1 - UJED (RBRc corregido)', value: 'UJED'},
-    {label: 'Metodología 2 - FAO (dNBR clasificado)', value: 'FAO'}
-  ],
-  value: 'UJED',
-  style: {width: '370px', margin: '6px 0 4px 0'},
-  onChange: function () { construirFormulario(); limpiarSalidas(); }
-});
-panel.add(selMetodologia);
-
-panel.add(separador('3. Parámetros'));
+panel.add(separador('2. Parámetros'));
 panel.add(panelParametros);
 panel.add(panelAccion);
 panel.add(panelPreview);
 panel.add(panelResultados);
 panel.add(panelDescarga);
+
+// ---- 6. Créditos de la metodología (UJED) ----
+var FONDO_CRED = '#eef2ee';
+function lblCred(texto, extra, url) {
+  var st = {fontSize: '11px', color: '#333', margin: '2px 0', backgroundColor: FONDO_CRED};
+  if (extra) { for (var k in extra) st[k] = extra[k]; }
+  return url ? ui.Label(texto, st, url) : ui.Label(texto, st);
+}
+var panelCreditos = ui.Panel({style: {margin: '8px 0 0 0', padding: '8px',
+                                      backgroundColor: FONDO_CRED}});
+panelCreditos.add(lblCred('Metodología y código original: Universidad Juárez del ' +
+  'Estado de Durango (UJED), México.', {fontWeight: 'bold', fontSize: '11.5px'}));
+panelCreditos.add(lblCred('Autores: Dr. Daniel J. Vega-Nieva, Dr. Jaime Briseño, ' +
+  'M.C. Carlos I. Briones-Herrera y M.G. Adrián I. Silva-Cardoza.'));
+panelCreditos.add(lblCred('El código es una adaptación del desarrollado por ' +
+  'Parks et al. (2018), Remote Sens. 10, 879.', null, 'https://doi.org/10.3390/rs10060879'));
+panelCreditos.add(lblCred('Cómo citar el código:', {fontWeight: 'bold', margin: '6px 0 2px 0'}));
+panelCreditos.add(lblCred('Briones-Herrera, C.I.; Silva-Cardoza, A.I.; Vega-Nieva, D.J.; ' +
+  'Briseño-Reyes, J. 2023. Manual de usuario de las herramientas de mapeo de área ' +
+  'quemada y severidad de incendios forestales a partir de imágenes Sentinel. ' +
+  'UJED. Versión 2.0.'));
+panelCreditos.add(lblCred('Fuente de los umbrales de severidad y área quemada:',
+  {fontWeight: 'bold', margin: '6px 0 2px 0'}));
+panelCreditos.add(lblCred('Silva-Cardoza, A.I. et al. 2022. Evaluating a New Relative ' +
+  'Phenological Correction and the Effect of Sentinel-Based Earth Engine Compositing ' +
+  'Approaches to Map Fire Severity and Burned Area. Remote Sens. 14, 3122.',
+  null, 'https://doi.org/10.3390/rs14133122'));
+panelCreditos.add(lblCred('Vega et al. 2023. Validación en campo de las herramientas ' +
+  'para el mapeo de área quemada y severidad de incendios forestales a partir de ' +
+  'imágenes Sentinel. Informe Técnico, Proyecto CONAFOR/CONACYT-2018-C02-B-S-131553.'));
+panelCreditos.add(lblCred('Adaptación como aplicación para Guatemala: Instituto Nacional ' +
+  'de Bosques (INAB).', {fontWeight: 'bold', margin: '6px 0 2px 0'}));
+panel.add(separador('6. Créditos'));
+panel.add(panelCreditos);
 
 //==========================================================================
 //==========================================================================
@@ -315,36 +357,16 @@ function construirFormulario() {
   panelAccion.clear();
   campos = {};
 
-  if (selMetodologia.getValue() === 'UJED') {
     panelParametros.add(ui.Label(
-      'Compuestos percentil 25 con corrección fenológica (anillo de 2 km a 5 km del AOI). ' +
-      'Solo Sentinel-2: los umbrales de RBRc están calibrados para ese sensor.',
-      {fontSize: '11px', color: '#555', margin: '4px 0 6px 0'}));
-    campos.idcpc   = campoTexto('ID del incendio (IDCPC)', 'Costa_Sur');
-    campos.mes     = campoTexto('Mes', 'Mayo');
-    campos.fecha   = campoTexto('Fecha del incendio', '2026-05-01',
-                                'Formato YYYY-MM-DD (fin del periodo pre).');
-    campos.dw      = campoSelect('Ventana dw (días)',
-                       [{label: '30', value: '30'}, {label: '60', value: '60'},
-                        {label: '90', value: '90'}], '60');
-    campos.carpeta = campoTexto('Carpeta en Drive', 'Guatemala2026');
-
-  } else {
-    panelParametros.add(ui.Label(
-      'dNBR escalado x1000 y clasificado en 5 niveles (umbrales FAO / UN-SPIDER).',
-      {fontSize: '11px', color: '#555', margin: '4px 0 6px 0'}));
-    campos.preIni = campoTexto('Pre-incendio inicio', '2024-02-01', 'Formato YYYY-MM-DD.');
-    campos.preFin = campoTexto('Pre-incendio fin', '2024-02-28');
-    campos.posIni = campoTexto('Post-incendio inicio', '2024-05-01');
-    campos.posFin = campoTexto('Post-incendio fin', '2024-05-29');
-    campos.plat   = campoSelect('Satélite', [
-                      {label: 'Sentinel-2 (20 m)', value: 'S2'},
-                      {label: 'Landsat 8 (30 m)', value: 'L8'},
-                      {label: 'Landsat 9 (30 m)', value: 'L9'},
-                      {label: 'Landsat 8 + 9 combinados (30 m)', value: 'L89'}
-                    ], 'S2');
-    campos.carpeta = campoTexto('Carpeta en Drive', 'Guatemala2026');
-  }
+    'Compuestos percentil 25 con corrección fenológica (anillo de 2 km a 5 km del AOI). ' +
+    'Solo Sentinel-2: los umbrales de RBRc están calibrados para ese sensor.',
+    {fontSize: '11px', color: '#555', margin: '4px 0 6px 0'}));
+  campos.mes     = campoTexto('Mes', 'Mayo');
+  campos.fecha   = campoTexto('Fecha del incendio', '2026-05-01',
+                              'Formato YYYY-MM-DD (fin del periodo pre).');
+  campos.dw      = campoSelect('Ventana dw (días)',
+                     [{label: '30', value: '30'}, {label: '60', value: '60'},
+                      {label: '90', value: '90'}], '60');
 
   panelAccion.add(ui.Button({
     label: 'Ejecutar análisis',
@@ -406,24 +428,9 @@ function construirLeyenda(titulo, paleta, nombres, notaFinal) {
 }
 
 //==========================================================================
-// 6. COLECCIONES ÓPTICAS (S2, L8, L9, L8+L9)
+// 6. COLECCIÓN ÓPTICA (Sentinel-2)
 //==========================================================================
 function definirPlataforma(plat) {
-  if (plat === 'L8') {
-    return {col: ee.ImageCollection('LANDSAT/LC08/C02/T1_L2'),
-            escala: 30, nombre: 'Landsat-8', familia: 'L'};
-  }
-  if (plat === 'L9') {
-    return {col: ee.ImageCollection('LANDSAT/LC09/C02/T1_L2'),
-            escala: 30, nombre: 'Landsat-9', familia: 'L'};
-  }
-  if (plat === 'L89') {
-    // LC08 y LC09 comparten nombres de banda y escalado en la Colección 2 Nivel 2,
-    // por lo que se pueden fusionar directamente y densificar la serie temporal.
-    return {col: ee.ImageCollection('LANDSAT/LC08/C02/T1_L2')
-                   .merge(ee.ImageCollection('LANDSAT/LC09/C02/T1_L2')),
-            escala: 30, nombre: 'Landsat-8+9', familia: 'L'};
-  }
   return {col: ee.ImageCollection('COPERNICUS/S2_SR_HARMONIZED'),
           escala: 20, nombre: 'Sentinel-2', familia: 'S2'};
 }
@@ -432,36 +439,14 @@ function escalarS2(image) {
   return image.select(BANDAS_S2).divide(10000)
     .copyProperties(image, ['system:time_start']);
 }
-function mascaraS2(image) {
-  var scl = image.select('SCL');
-  var mask = scl.neq(0).and(scl.neq(1)).and(scl.neq(3)).and(scl.neq(8))
-    .and(scl.neq(9)).and(scl.neq(10)).and(scl.neq(11));
-  return image.select(BANDAS_S2).divide(10000).updateMask(mask)
-    .copyProperties(image, ['system:time_start']);
-}
-function escalarL(image) {
-  return image.select(BANDAS_L).multiply(0.0000275).add(-0.2)
-    .copyProperties(image, ['system:time_start']);
-}
-function mascaraL(image) {
-  var qa = image.select('QA_PIXEL');
-  var mask = qa.bitwiseAnd(1 << 1).eq(0)      // nube dilatada
-    .and(qa.bitwiseAnd(1 << 2).eq(0))         // cirros
-    .and(qa.bitwiseAnd(1 << 3).eq(0))         // nube
-    .and(qa.bitwiseAnd(1 << 4).eq(0))         // sombra de nube
-    .and(qa.bitwiseAnd(1 << 5).eq(0));        // nieve
-  return image.select(BANDAS_L).multiply(0.0000275).add(-0.2).updateMask(mask)
-    .copyProperties(image, ['system:time_start']);
-}
 
 //==========================================================================
 // 7. VISTA PREVIA PRE / POST
 //==========================================================================
 function vistaPrevia(aoi, preIni, preFin, posIni, posFin, plat) {
   var p = definirPlataforma(plat);
-  var esS2 = (p.familia === 'S2');
-  var vis = esS2 ? VIS_S2 : VIS_L;
-  var escalar = esS2 ? escalarS2 : escalarL;
+  var vis = VIS_S2;
+  var escalar = escalarS2;
 
   var pre  = p.col.filterDate(preIni, preFin).filterBounds(aoi).map(escalar).median().clip(aoi);
   var post = p.col.filterDate(posIni, posFin).filterBounds(aoi).map(escalar).median().clip(aoi);
@@ -472,7 +457,7 @@ function vistaPrevia(aoi, preIni, preFin, posIni, posFin, plat) {
   var params = {dimensions: 340, region: aoi.bounds(), format: 'png'};
 
   panelPreview.clear();
-  panelPreview.add(separador('4. Vista previa (' + p.nombre + ')'));
+  panelPreview.add(separador('3. Vista previa (' + p.nombre + ')'));
   panelPreview.add(ui.Label('Pre-incendio: ' + preIni + ' a ' + preFin,
     {fontSize: '11.5px', margin: '4px 0 2px 0'}));
   panelPreview.add(ui.Thumbnail({image: pre.visualize(vis), params: params,
@@ -493,7 +478,7 @@ function vistaPrevia(aoi, preIni, preFin, posIni, posFin, plat) {
 }
 
 //==========================================================================
-// 8. METODOLOGÍA 1 - UJED
+// 8. METODOLOGÍA UJED
 //==========================================================================
 function mascaraSCL_UJED(image) {
   var b1 = image.select('B1');
@@ -525,11 +510,9 @@ function reclasificarTropical(image) {
 }
 
 function correrUJED(aoi) {
-  var IDCPC   = campos.idcpc.getValue();
   var MES     = campos.mes.getValue();
   var FECHA   = campos.fecha.getValue();
   var dw      = parseInt(campos.dw.getValue(), 10);
-  var carpeta = campos.carpeta.getValue();
   var respix  = 20;
   var per     = 25;
 
@@ -596,7 +579,7 @@ function correrUJED(aoi) {
     postfire_start.format('YYYY-MM-dd').getInfo(),
     postfire_end.format('YYYY-MM-dd').getInfo(), 'S2');
 
-  panelResultados.add(separador('5. Resultados'));
+  panelResultados.add(separador('4. Resultados'));
   panelResultados.add(ui.Label('Periodos: pre ' +
     prefire_start.format('YYYY-MM-dd').getInfo() + ' a ' +
     prefire_end.format('YYYY-MM-dd').getInfo() + ' | post ' +
@@ -623,86 +606,17 @@ function correrUJED(aoi) {
                        [2, 3, 4, 5], NOMBRES_UJED);
 
   var utm = epsgUTM(aoi);
-  var base = IDCPC + '_' + MES;
-  RESULTADOS = {tipo: 'UJED', region: extent, escala: respix, crs: utm.epsg,
-                carpeta: carpeta, zona: utm.zona};
+  var base = 'Severidad_' + MES;
+  RESULTADOS = {tipo: 'UJED', aoi: aoi, region: extent, escala: respix, crs: utm.epsg,
+                zona: utm.zona};
 
   construirPanelDescarga([
     {etiqueta: 'Severidad templado/semiárido', imagen: sevTemplado,
-     nombre: base + '_Severidad_templado', vis: VIS_UJED, vector: true},
+     nombre: base + '_Severidad_templado', vis: VIS_UJED,
+     leyenda: LEYENDA_UJED, vector: true},
     {etiqueta: 'Severidad tropical', imagen: sevTropical,
-     nombre: base + '_Severidad_tropical', vis: VIS_UJED, vector: true}
-  ]);
-}
-
-//==========================================================================
-// 9. METODOLOGÍA 2 - FAO
-//==========================================================================
-function correrFAO(aoi) {
-  var preIni  = campos.preIni.getValue();
-  var preFin  = campos.preFin.getValue();
-  var posIni  = campos.posIni.getValue();
-  var posFin  = campos.posFin.getValue();
-  var plat    = campos.plat.getValue();
-  var carpeta = campos.carpeta.getValue();
-
-  var p = definirPlataforma(plat);
-  var esS2 = (p.familia === 'S2');
-  var escala = p.escala;
-  var enmascarar = esS2 ? mascaraS2 : mascaraL;
-
-  var preCM  = p.col.filterDate(preIni, preFin).filterBounds(aoi)
-                 .map(enmascarar).median().clip(aoi);
-  var postCM = p.col.filterDate(posIni, posFin).filterBounds(aoi)
-                 .map(enmascarar).median().clip(aoi);
-
-  var preNBR, postNBR;
-  if (esS2) {
-    preNBR  = preCM.normalizedDifference(['B8', 'B12']).rename('preNBR');
-    postNBR = postCM.normalizedDifference(['B8', 'B12']).rename('postNBR');
-  } else {
-    preNBR  = preCM.normalizedDifference(['SR_B5', 'SR_B7']).rename('preNBR');
-    postNBR = postCM.normalizedDifference(['SR_B5', 'SR_B7']).rename('postNBR');
-  }
-
-  var dNBR = preNBR.subtract(postNBR).multiply(1000).rename('dNBR');
-
-  var clasificadoRaw = ee.Image(0)
-    .where(dNBR.gte(-500).and(dNBR.lt(100)), 1)
-    .where(dNBR.gte(100).and(dNBR.lt(270)), 2)
-    .where(dNBR.gte(270).and(dNBR.lt(440)), 3)
-    .where(dNBR.gte(440).and(dNBR.lt(660)), 4)
-    .where(dNBR.gte(660).and(dNBR.lte(1300)), 5)
-    .rename('severidad').toInt();
-
-  var clasificado = clasificadoRaw.updateMask(clasificadoRaw.gt(0))
-    .updateMask(dNBR.mask()).clip(aoi);
-  var dnbrClip = dNBR.clip(aoi);
-
-  Map.addLayer(dnbrClip, VIS_GRIS, 'dNBR escala de grises', false);
-  Map.addLayer(clasificado, VIS_FAO, 'dNBR clasificado');
-  Map.addLayer(ee.FeatureCollection([ee.Feature(aoi)]).style(
-    {color: '00909F', width: 2, fillColor: '00000000'}), {}, 'AOI');
-
-  construirLeyenda('Clases del dNBR (FAO)', PALETA_FAO, NOMBRES_FAO);
-  vistaPrevia(aoi, preIni, preFin, posIni, posFin, plat);
-
-  panelResultados.add(separador('5. Resultados'));
-  panelResultados.add(ui.Label('Plataforma: ' + p.nombre + ' | escala: ' + escala + ' m',
-    {fontSize: '11.5px', margin: '4px 0'}));
-  agregarAreasPorClase(clasificado, aoi, escala, 'Área por clase de severidad',
-                       [1, 2, 3, 4, 5], NOMBRES_FAO);
-
-  var utm = epsgUTM(aoi);
-  var base = 'dNBR_Guatemala_' + p.nombre;
-  RESULTADOS = {tipo: 'FAO', region: aoi, escala: escala, crs: utm.epsg,
-                carpeta: carpeta, zona: utm.zona};
-
-  construirPanelDescarga([
-    {etiqueta: 'dNBR clasificado', imagen: clasificado,
-     nombre: 'dNBR_clasificado_' + p.nombre, vis: VIS_FAO, vector: true},
-    {etiqueta: 'dNBR continuo (escala de grises)', imagen: dnbrClip,
-     nombre: base, vis: VIS_GRIS, vector: false}
+     nombre: base + '_Severidad_tropical', vis: VIS_UJED,
+     leyenda: LEYENDA_UJED, vector: true}
   ]);
 }
 
@@ -742,11 +656,8 @@ function agregarAreasPorClase(imagenClases, aoi, escala, titulo, clases, nombres
 }
 
 //==========================================================================
-// 11. DESCARGAS  (Export a Drive -> pestaña Tasks del Code Editor)
-//   Cada botón crea una tarea de exportación. Hay que abrir la pestaña Tasks
-//   (arriba a la derecha) y presionar RUN en cada tarea; el archivo llega a la
-//   carpeta de Google Drive indicada en el formulario.
-//   Nota: esto NO funciona en una App publicada, solo en el Code Editor.
+// 11. DESCARGAS: enlace directo GeoTIFF e imagen PNG con leyenda
+//     (ambos funcionan en el Code Editor y en una App publicada)
 //==========================================================================
 var selEscalaDescarga;
 
@@ -768,11 +679,9 @@ function escalaSalida() {
 
 function construirPanelDescarga(productos) {
   panelDescarga.clear();
-  panelDescarga.add(separador('6. Descargar'));
+  panelDescarga.add(separador('5. Descargar'));
   panelDescarga.add(ui.Label('Zona UTM detectada: ' + RESULTADOS.zona +
     ' (' + RESULTADOS.crs + ')', {fontSize: '11.5px', color: '#555', margin: '4px 0'}));
-  panelDescarga.add(ui.Label('Carpeta de Drive: ' + RESULTADOS.carpeta,
-    {fontSize: '11.5px', color: '#555', margin: '0 0 4px 0'}));
 
   selEscalaDescarga = ui.Select({
     items: [
@@ -786,19 +695,11 @@ function construirPanelDescarga(productos) {
     selEscalaDescarga], ui.Panel.Layout.flow('horizontal')));
 
   panelDescarga.add(ui.Label(
-    'Las exportaciones se envían a la pestaña Tasks: ábrala y presione RUN en cada tarea.',
+    'Cada botón genera un enlace azul: haga clic en él para descargar el archivo.',
     {fontSize: '10.5px', color: '#777', margin: '0 0 6px 2px'}));
 
   productos.forEach(function (prod) { panelDescarga.add(bloqueProducto(prod)); });
 
-  panelDescarga.add(ui.Button({
-    label: 'Enviar todos a Tasks',
-    style: {stretch: 'horizontal', margin: '10px 0 2px 0'},
-    onClick: function () {
-      productos.forEach(function (prod) { exportarRaster(prod, null); });
-      mensaje('Tareas creadas. Abra la pestaña Tasks y presione RUN.', '#1a3c2f');
-    }
-  }));
 }
 
 function bloqueProducto(prod) {
@@ -808,68 +709,158 @@ function bloqueProducto(prod) {
 
   var lblEstado = ui.Label('', {fontSize: '11.5px', color: '#1a73e8', margin: '2px 0 0 2px'});
 
-  bloque.add(ui.Panel([
-    ui.Button({label: 'GeoTIFF a Tasks', style: {stretch: 'horizontal'},
-      onClick: function () { exportarRaster(prod, lblEstado); }}),
-    ui.Button({label: 'Ver en el mapa', style: {stretch: 'horizontal'},
-      onClick: function () { Map.addLayer(prod.imagen, prod.vis, prod.etiqueta); }})
-  ], ui.Panel.Layout.flow('horizontal'), {margin: '2px 0'}));
+  // A) Enlace directo GeoTIFF (funciona en App publicada)
+  var btnGeoTIFF = ui.Button({
+    label: 'GeoTIFF (enlace)', style: {stretch: 'horizontal'},
+    onClick: function () {
+      var escala = escalaSalida();
+      var nombre = nombreSeguro(prod.nombre + '_' + escala + 'm');
+      lblEstado.setUrl('');
+      lblEstado.style().set('color', '#1a73e8');
+      lblEstado.setValue('Generando enlace GeoTIFF...');
+      prod.imagen.getDownloadURL({
+        name: nombre,
+        scale: escala,
+        region: RESULTADOS.region,
+        crs: RESULTADOS.crs,
+        filePerBand: false,
+        format: 'GEO_TIFF'
+      }, function (url, error) {
+        if (error) {
+          lblEstado.setValue('No se pudo generar: ' + error);
+          lblEstado.style().set('color', '#b3261e');
+          return;
+        }
+        lblEstado.style().set('color', '#1a73e8');
+        lblEstado.setValue('Descargar ' + nombre + '.tif');
+        lblEstado.setUrl(url);
+      });
+    }
+  });
 
-  if (prod.vector) {
-    bloque.add(ui.Button({label: 'Vectorizar a SHP y enviar a Tasks',
-      style: {stretch: 'horizontal', margin: '2px 0'},
-      onClick: function () { exportarVector(prod, lblEstado); }}));
-  }
+  // B) Imagen PNG de la severidad con su leyenda (como se ve en el mapa)
+  var lblPNG = ui.Label('', {fontSize: '11.5px', color: '#1a73e8', margin: '2px 0 2px 2px'});
+  var btnPNG = ui.Button({
+    label: 'Descargar imagen PNG', style: {stretch: 'horizontal'},
+    onClick: function () { generarPNG(prod, lblPNG); }
+  });
+
+  bloque.add(ui.Panel([btnGeoTIFF, btnPNG], ui.Panel.Layout.flow('horizontal'), {margin: '2px 0'}));
 
   bloque.add(lblEstado);
+  bloque.add(lblPNG);
   return bloque;
 }
 
-function exportarRaster(prod, lblEstado) {
-  var escala = escalaSalida();
-  var nombre = nombreSeguro(prod.nombre + '_' + escala + 'm');
-  Export.image.toDrive({
-    image: prod.imagen,
-    description: nombre,
-    folder: nombreSeguro(RESULTADOS.carpeta),
-    fileNamePrefix: nombre,
-    region: RESULTADOS.region,
-    scale: escala,
-    crs: RESULTADOS.crs,
-    maxPixels: 1e13,
-    fileFormat: 'GeoTIFF',
-    formatOptions: {cloudOptimized: true}
-  });
-  if (lblEstado) {
-    lblEstado.setValue('Tarea creada: ' + nombre + '.tif  (abra Tasks y presione RUN)');
-    lblEstado.style().set('color', '#1a3c2f');
-  }
+//==========================================================================
+// 11b. IMAGEN PNG CON LEYENDA (getThumbURL; funciona en App publicada)
+//   El texto se dibuja con el paquete público users/gena/packages:text.
+//==========================================================================
+var textoEE = require('users/gena/packages:text');
+
+// la fuente del paquete de texto solo trae caracteres ASCII
+function sinTildes(txt) {
+  var map = {'á':'a','é':'e','í':'i','ó':'o','ú':'u','Á':'A','É':'E','Í':'I',
+             'Ó':'O','Ú':'U','ñ':'n','Ñ':'N','ü':'u','Ü':'U'};
+  var out = '';
+  for (var i = 0; i < txt.length; i++) { var c = txt.charAt(i); out += (map[c] || c); }
+  return out;
 }
 
-function exportarVector(prod, lblEstado) {
-  var escala = escalaSalida();
-  var nombre = nombreSeguro(prod.nombre + '_' + escala + 'm_poligonos');
-  var vect = prod.imagen.toInt().reduceToVectors({
-    geometry: RESULTADOS.region,
-    scale: escala,
-    crs: RESULTADOS.crs,
-    geometryType: 'polygon',
-    eightConnected: false,
-    labelProperty: 'clase',
-    maxPixels: 1e13
-  });
-  Export.table.toDrive({
-    collection: vect,
-    description: nombre,
-    folder: nombreSeguro(RESULTADOS.carpeta),
-    fileNamePrefix: nombre,
-    fileFormat: 'SHP'
-  });
-  if (lblEstado) {
-    lblEstado.setValue('Tarea creada: ' + nombre + '.shp  (abra Tasks y presione RUN)');
-    lblEstado.style().set('color', '#1a3c2f');
-  }
+// lon/lat (grados) -> Web Mercator EPSG:3857 (metros)
+function aMercator(lon, lat) {
+  var R = 6378137;
+  return [R * lon * Math.PI / 180,
+          R * Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI / 180) / 2))];
 }
+
+function generarPNG(prod, lbl) {
+  lbl.setUrl('');
+  lbl.style().set('color', '#1a73e8');
+  lbl.setValue('Generando imagen PNG...');
+  var aoiGeom = ee.Geometry(RESULTADOS.aoi || RESULTADOS.region);
+
+  aoiGeom.bounds(1).coordinates().evaluate(function (coords, err) {
+    if (err || !coords) {
+      lbl.setValue('No se pudo generar el PNG: ' + err);
+      lbl.style().set('color', '#b3261e');
+      return;
+    }
+    var ring = coords[0];
+    var lons = ring.map(function (p) { return p[0]; });
+    var lats = ring.map(function (p) { return p[1]; });
+    var p0 = aMercator(Math.min.apply(null, lons), Math.min.apply(null, lats));
+    var p1 = aMercator(Math.max.apply(null, lons), Math.max.apply(null, lats));
+    var pad = Math.max(p1[0] - p0[0], p1[1] - p0[1]) * 0.04;
+    var x0 = p0[0] - pad, x1 = p1[0] + pad, y0 = p0[1] - pad, y1 = p1[1] + pad;
+
+    // tamaños en píxeles de la imagen final
+    var MAPA_PX = 1200, LEY_PX = 420, TIT_PX = 70, FILA_PX = 40;
+    var s = Math.max(x1 - x0, y1 - y0) / MAPA_PX;          // metros por píxel
+    var ley = prod.leyenda || {titulo: prod.etiqueta, paleta: [], nombres: []};
+    var items = ley.paleta.map(function (c, i) { return {color: c, nombre: ley.nombres[i]}; });
+    if (ley.nota) items.push({color: 'b4b5b7', nombre: ley.nota});
+    var mapW = Math.round((x1 - x0) / s), mapH = Math.round((y1 - y0) / s);
+    var leyH = 70 + items.length * FILA_PX;
+    var totW = mapW + LEY_PX;
+    var totH = Math.max(mapH, leyH + 20) + TIT_PX;
+    var Ytop = y1 + TIT_PX * s;
+    var lienzo = ee.Geometry.Rectangle([x0, Ytop - totH * s, x0 + totW * s, Ytop], 'EPSG:3857', false);
+
+    function pt(x, y) { return ee.Geometry.Point([x, y], 'EPSG:3857'); }
+    function rect(xa, ya, xb, yb) { return ee.Geometry.Rectangle([xa, ya, xb, yb], 'EPSG:3857', false); }
+    function relleno(geom, color) {
+      return ee.Image().byte().paint(ee.FeatureCollection([ee.Feature(geom)]), 1)
+        .visualize({min: 1, max: 1, palette: [color]});
+    }
+    function borde(geom, color, ancho) {
+      return ee.Image().byte().paint(ee.FeatureCollection([ee.Feature(geom)]), 1, ancho)
+        .visualize({min: 1, max: 1, palette: [color]});
+    }
+    function texto(t, x, y, tam, negrita) {
+      return textoEE.draw(sinTildes(t), pt(x, y), s, {
+        fontSize: tam, textColor: '000000', outlineWidth: 0, outlineOpacity: 0,
+        textOpacity: 1, alignX: 'left', alignY: 'center'});
+    }
+
+    var capas = [];
+    capas.push(relleno(lienzo, 'ffffff'));                         // fondo blanco
+    capas.push(prod.imagen.visualize(prod.vis));                   // severidad
+    capas.push(borde(aoiGeom, '0000ff', 2));                       // contorno AOI
+    capas.push(texto(prod.etiqueta, x0 + 15 * s, Ytop - (TIT_PX / 2) * s, 32));
+
+    // leyenda (a la derecha del mapa)
+    var lx = x0 + (mapW + 25) * s;
+    var ly = y1 - 15 * s;
+    capas.push(borde(rect(lx - 12 * s, ly - leyH * s, x0 + (totW - 15) * s, ly + 5 * s), '999999', 1));
+    capas.push(texto(ley.titulo, lx, ly - 20 * s, 24));
+    items.forEach(function (it, i) {
+      var cy = ly - (60 + i * FILA_PX) * s;
+      var caja = rect(lx, cy - 13 * s, lx + 28 * s, cy + 13 * s);
+      capas.push(relleno(caja, it.color));
+      capas.push(borde(caja, '999999', 1));
+      capas.push(texto(it.nombre, lx + 40 * s, cy, 18));
+    });
+
+    var final = ee.ImageCollection(capas.map(function (im) {
+      return ee.Image(im).select([0, 1, 2], ['vis-red', 'vis-green', 'vis-blue']);
+    })).mosaic();
+
+    final.getThumbURL({
+      region: lienzo, dimensions: totW + 'x' + totH, crs: 'EPSG:3857', format: 'png'
+    }, function (url, error) {
+      if (error) {
+        lbl.setValue('No se pudo generar el PNG: ' + error);
+        lbl.style().set('color', '#b3261e');
+        return;
+      }
+      lbl.style().set('color', '#1a73e8');
+      lbl.setValue('Abrir imagen PNG (clic derecho > Guardar imagen como)');
+      lbl.setUrl(url);
+    });
+  });
+}
+
 
 //==========================================================================
 // 12. EJECUCIÓN
@@ -887,8 +878,7 @@ function ejecutar() {
 
   Map.centerObject(aoi, selFuente.getValue() === 'REGION' ? 8 : 12);
 
-  if (selMetodologia.getValue() === 'UJED') correrUJED(aoi);
-  else correrFAO(aoi);
+  correrUJED(aoi);
 }
 
 //==========================================================================
